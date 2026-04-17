@@ -1,0 +1,95 @@
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
+from webdriver_manager.chrome import ChromeDriverManager
+import pandas as pd
+import time
+
+options = Options()
+options.add_argument("--headless")
+options.add_argument("--no-sandbox")
+options.add_argument("--disable-dev-shm-usage")
+options.add_argument("--disable-gpu")
+options.add_argument("--window-size=1920,1080")
+options.add_argument("--disable-extensions")
+options.add_argument("--disable-background-networking")
+options.add_argument("--memory-pressure-off")
+
+driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
+
+base_url = "https://www.governmentjobs.com/careers/richmond/classspecs?page={}"
+
+edu_keywords = [
+    "bachelor", "master", "doctorate", "ph.d", "phd",
+    "associate's degree", "associate degree", "college degree",
+    "university degree", "graduate degree", "b.s.", "b.a.",
+    "m.s.", "m.a.", "mba", "m.ed", "higher education", "degree required",
+    "four-year degree", "4-year degree", "two-year degree", "2-year degree"
+]
+
+jobs = []
+job_links = []
+
+# Collecting jobs:
+print("Collecting job links from all pages...")
+for page in range(1, 54):
+    print(f"  Page {page}...")
+    driver.get(base_url.format(page))
+    time.sleep(3)
+
+    links = driver.find_elements("css selector", "a[href*='classspecs']")
+    page_links = []
+    for link in links:
+        href = link.get_attribute("href")
+        if href and "/classspecs/" in href and href not in job_links:
+            page_links.append(href)
+            job_links.append(href)
+
+    print(f"  {len(page_links)} new links found | Total so far: {len(job_links)}")
+
+print(f"\nFound {len(job_links)} job links total.\n")
+
+# Visiting each job page and getting full description
+for i, url in enumerate(job_links):
+    try:
+        print(f"Scraping job {i+1}/{len(job_links)}: {url}")
+        driver.get(url)
+        time.sleep(5)
+
+        body = driver.find_element("tag name", "body").text
+
+        try:
+            title = driver.find_element("css selector", "h1").text.strip()
+        except:
+            title = "Unknown"
+
+        code = url.rstrip("/").split("/")[-1]
+        requires_degree = any(kw in body.lower() for kw in edu_keywords)
+
+        jobs.append({
+            "Code": code,
+            "Title": title,
+            "URL": url,
+            "Requires Higher Education": "Yes" if requires_degree else "No",
+            "Full Text Snippet": body[:500]
+        })
+
+    except Exception as e:
+        print(f"  Error on job {i+1}: {e}")
+        jobs.append({
+            "Code": url.rstrip("/").split("/")[-1],
+            "Title": "ERROR",
+            "URL": url,
+            "Requires Higher Education": "Unknown",
+            "Full Text Snippet": str(e)
+        })
+        continue
+
+driver.quit()
+
+df = pd.DataFrame(jobs)
+df.to_excel("richmond_jobs.xlsx", index=False)
+print(f"\nDone! {len(df)} jobs saved to richmond_jobs.xlsx")
+print(f"Jobs requiring higher education: {df[df['Requires Higher Education'] == 'Yes'].shape[0]}")
+print(f"Jobs NOT requiring higher education: {df[df['Requires Higher Education'] == 'No'].shape[0]}")
+print(f"Errors: {df[df['Requires Higher Education'] == 'Unknown'].shape[0]}")
