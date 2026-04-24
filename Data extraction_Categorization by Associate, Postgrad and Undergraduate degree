@@ -1,0 +1,118 @@
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
+from webdriver_manager.chrome import ChromeDriverManager
+import pandas as pd
+import time
+
+options = Options()
+options.add_argument("--headless")
+options.add_argument("--no-sandbox")
+options.add_argument("--disable-dev-shm-usage")
+options.add_argument("--disable-gpu")
+options.add_argument("--window-size=1920,1080")
+options.add_argument("--disable-extensions")
+options.add_argument("--disable-background-networking")
+options.add_argument("--memory-pressure-off")
+
+driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
+
+base_url = "https://www.governmentjobs.com/careers/richmond/classspecs?page={}"
+
+postgrad_keywords = [
+    "master's degree", "master degree", "masters degree",
+    "m.s.", "m.a.", "mba", "m.ed", "m.p.a.", "mpa",
+    "doctorate", "doctoral degree", "ph.d", "phd", "j.d.", "jd",
+    "graduate degree", "post-graduate", "postgraduate",
+    "advanced degree", "law degree"
+]
+
+undergraduate_keywords = [
+    "bachelor's degree", "bachelor degree", "bachelors degree",
+    "baccalaureate", "b.s.", "b.a.", "b.b.a.", "undergraduate degree",
+    "four-year degree", "4-year degree", "college degree", "university degree",
+    "degree from an accredited", "degree in "
+]
+
+associate_keywords = [
+    "associate's degree", "associate degree", "associates degree",
+    "a.s.", "a.a.", "a.a.s.", "two-year degree", "2-year degree",
+    "community college degree"
+]
+
+def classify_education(text):
+    text_lower = text.lower()
+    if any(kw in text_lower for kw in postgrad_keywords):
+        return "Post-Graduate"
+    if any(kw in text_lower for kw in undergraduate_keywords):
+        return "Undergraduate"
+    if any(kw in text_lower for kw in associate_keywords):
+        return "Associate"
+    return "None"
+
+jobs = []
+job_links = []
+
+print("Collecting job links from all pages...")
+for page in range(1, 54):
+    print(f"  Page {page}...")
+    driver.get(base_url.format(page))
+    time.sleep(3)
+
+    links = driver.find_elements("css selector", "a[href*='classspecs']")
+    page_links = []
+    for link in links:
+        href = link.get_attribute("href")
+        if href and "/classspecs/" in href and href not in job_links:
+            page_links.append(href)
+            job_links.append(href)
+
+    print(f"  {len(page_links)} new links found | Total so far: {len(job_links)}")
+
+print(f"\nFound {len(job_links)} job links total.\n")
+
+for i, url in enumerate(job_links):
+    try:
+        print(f"Scraping job {i+1}/{len(job_links)}: {url}")
+        driver.get(url)
+        time.sleep(5)
+
+        body = driver.find_element("tag name", "body").text
+
+        try:
+            title = driver.find_element("css selector", "h1").text.strip()
+        except:
+            title = "Unknown"
+
+        code = url.rstrip("/").split("/")[-1]
+        edu_level = classify_education(body)
+
+        jobs.append({
+            "Code": code,
+            "Title": title,
+            "URL": url,
+            "Education Requirement": edu_level,
+            "Full Text Snippet": body[:500]
+        })
+
+    except Exception as e:
+        print(f"  Error on job {i+1}: {e}")
+        jobs.append({
+            "Code": url.rstrip("/").split("/")[-1],
+            "Title": "ERROR",
+            "URL": url,
+            "Education Requirement": "Error",
+            "Full Text Snippet": str(e)
+        })
+
+driver.quit()
+
+df = pd.DataFrame(jobs)
+import os
+print("Saving to:", os.getcwd())
+df.to_excel("richmond_jobs_v2.xlsx", index=False)
+
+print(f"\nDone! {len(df)} jobs saved to richmond_jobs_v2.xlsx")
+for level in ["Post-Graduate", "Undergraduate", "Associate", "None", "Error"]:
+    count = df[df["Education Requirement"] == level].shape[0]
+    print(f"  {level}: {count}")
